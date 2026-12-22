@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/banner.svg" alt="Flashpoint" width="100%"/>
+  <img src="docs/assets/inclination.png" alt="Flashpoint" width="100%"/>
 </p>
 
 <p align="center">

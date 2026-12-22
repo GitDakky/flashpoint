@@ -1,4 +1,4 @@
-![Flashpoint: one wave in, a receipt for every mission](docs/assets/ignite.svg)
+![Magdala Labs | Flashpoint](docs/assets/inclination.png)
 
 # Flashpoint | Parallel sandbox execution for AI agents
 
