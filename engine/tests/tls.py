@@ -35,7 +35,7 @@ class Transport(unittest.TestCase):
         ca, key = self.root / name, self.root / (name + ".key")
         config = self.root / "ca.cnf"
         config.write_text("[req]\ndistinguished_name=dn\n[dn]\n[ca]\n"
-                          "basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\n")
+                          "basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\nsubjectKeyIdentifier=hash\n")
         openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-config",
                 config, "-extensions", "ca", "-subj", "/CN=" + name, "-keyout", key, "-out", ca)
         return ca, key
@@ -43,7 +43,7 @@ class Transport(unittest.TestCase):
     def identity(self, name, issuer):
         cert, key = self.root / name, self.root / (name + ".key")
         req, ext = self.root / "request", self.root / "extensions"
-        ext.write_text("basicConstraints=critical,CA:FALSE\n" + (
+        ext.write_text("basicConstraints=critical,CA:FALSE\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\n" + (
             "extendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n"
             if name == "server" else "extendedKeyUsage=clientAuth\n"))
         openssl("req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=" + name, "-keyout",

@@ -53,7 +53,7 @@ impl Broker {
             "prompt budget"
         );
         self.quota
-            .fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1))
+            .try_update(SeqCst, SeqCst, |n| n.checked_sub(1))
             .map_err(|_| anyhow::anyhow!("broker call limit"))?;
         let file = std::fs::File::open(&self.secret)?;
         let md = file.metadata()?;
