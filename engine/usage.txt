@@ -1,0 +1,16 @@
+
+  flashpoint run DB                     Read a JSON mission array on stdin
+  flashpoint get DB ID                  Look up a saved mission
+  flashpoint serve DB                   Start a runner (requires FP_TOKEN)
+  flashpoint fleet @MANIFEST            Route a mission array to runners
+  flashpoint fleet-stream @MANIFEST     Route newline-delimited arrays
+  flashpoint hot-stream @MANIFEST       Use prepared capacity
+  flashpoint warm @MANIFEST COUNT       Resize managed Docker stock
+  flashpoint ignite @MANIFEST TRACE CAP RATES [--apply]
+                                        Forecast stock; preview by default
+  flashpoint select @MANIFEST POLICY    Select eligible execution profiles
+  flashpoint evolve DB                  Process a generation request
+
+Use a private local database directory. Set FP_WASM to a reviewed module.
+Default server: 127.0.0.1:2880. Remote listeners require mutual TLS.
+https://github.com/Magda-la/flashpoint/tree/v0.2.0/engine

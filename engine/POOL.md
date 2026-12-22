@@ -7,7 +7,11 @@ umask 077
 FP_WARM=2 FP_SLOTS=4 target/debug/flashpoint serve runner.db
 ```
 
-`FP_WARM` alone still sets an **exact idle target** (default 0, disabled). The server starts the minimum before listening. For predictive refill, set a higher maximum:
+`FP_WARM` alone still sets an **exact idle target** (default 0, disabled). By default the server prepares the entire minimum before listening. To serve the first jobs earlier, set `FP_WARM_GATE=1` alongside `FP_WARM=16` for example. The gate must be positive and no larger than the minimum for a nonempty pool. The initial gate is blocking; remaining stock fills in the background with normal pressure limits. The listener is not a full-pool readiness signal. Check `ready.docker` on `/v2/capacity` and request `warm_only` to prevent cold overflow. Stock is not reserved by a probe. Leave the gate unset for barrier-style bursts.
+
+In a local Docker Desktop trial (cached Alpine 3.22, 16 containers, four creation slots, three runs per mode), median time from process launch to first verified echo fell from 1.165 s at 61d210a to 0.331 s with gate 1. Full stock took 1.359 s vs 1.054 s because the early run also served a job and replenished its slot. No claim of faster total provisioning. Run `python3 tests/cold_start.py /path/to/baseline` with the new release binary built locally.
+
+For lab evidence, pipe a completed QGA reply through `python3 lab/result.py /private/new-result.json` with shell pipefail enabled. Require a successful producer exit before consuming the new path. Never pipe incomplete data through tee to a final report. Use a new path per run; on failure inspect guest state before any manual retry. For predictive refill, set a higher maximum:
 
 ```sh
 FP_WARM_MIN=2 FP_WARM_MAX=4 FP_WARM_CONCURRENCY=2 FP_SLOTS=3 target/debug/flashpoint serve runner.db

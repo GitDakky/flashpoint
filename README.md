@@ -4,9 +4,11 @@
 
 Flashpoint is an open-source Rust engine that runs independent jobs across a fleet, isolates each task and records its result. Use it from a terminal, Python, Rust or an MCP client. Bring your own agent framework, or skip the model entirely.
 
-**[Install with AI](#install-with-ai)** · [Run locally](#run-locally) · [Benchmarks](#benchmarks) · [SDKs and MCP](engine/sdk/README.md) · [MIT](LICENSE)
+**[Download v0.2.0](https://github.com/Magda-la/flashpoint/releases/tag/v0.2.0)** · **[Production guide](docs/production.md)** · **[Install with AI](#install-with-ai)** · [Run locally](#run-locally) · [Benchmarks](#benchmarks) · [SDKs and MCP](engine/sdk/README.md) · [MIT](LICENSE)
 
 **[2,000 Docker containers resident](engine/lab/LIVE.md)** · **5.21 ms median warm dispatch** · **10,000 WASM jobs in 5.99 s median**
+
+These are [preview baseline results](engine/lab/LIVE.md). The [new opt-in pipeline](engine/lab/IGNITION.md) reduced readiness time for 64 containers, but took **777.98 s** for 2,000. It remains off by default.
 
 Those are separate measurements on a 12-vCPU VM. Filling the two pools took 541.61 seconds. The WASM test squaring integers did not launch containers or call a model.
 
@@ -17,7 +19,7 @@ A project of [Magdala Labs](https://github.com/Magda-la).
 Copy this **one instruction** into an assistant with terminal access. It asks where to install before making changes.
 
 ```text
-Install Flashpoint Core from https://github.com/Magda-la/flashpoint using docs/install-core.md. First ask me where to provision it, what workloads and isolation I need, how to access the target securely and what budget and limits apply. Wait for my directions. Inspect that environment read-only, propose a reversible plan and get approval before making changes or incurring costs. Then provision only the approved resources, verify and install dependencies, build the pinned Rust core, test the selected runtimes and prove a result survives lookup. Keep secrets out of chat, never weaken isolation, and stop if the target is unsupported. Report evidence, costs, gaps and rollback steps, then ask me for my first mission.
+Install Flashpoint Core v0.2.0 from https://github.com/Magda-la/flashpoint using docs/install-core.md. First ask me where to provision it, what workloads and isolation I need, how to access the target securely and what budget and limits apply. Wait for my directions. Inspect that environment read-only, propose a reversible plan and get approval before making changes or incurring costs. Then provision only the approved resources, verify and install dependencies, build the pinned Rust core, test the selected runtimes and prove a result survives lookup. Keep secrets out of chat, never weaken isolation, and stop if the target is unsupported. Report evidence, costs, gaps and rollback steps, then ask me for my first mission.
 ```
 
 [Environment guide](docs/install-core.md) covers local development, Windows via Linux, private servers, Proxmox, cloud, clusters and disconnected networks. These are deployment routes, not a claim that every platform has been tested.
@@ -27,7 +29,7 @@ Install Flashpoint Core from https://github.com/Magda-la/flashpoint using docs/i
 Start with one WebAssembly job. No Docker, cloud account or API key. On Linux or macOS install Git, stable Rust, a C toolchain and Protocol Buffers compiler first.
 
 ```sh
-git clone https://github.com/Magda-la/flashpoint.git
+git clone --branch v0.2.0 --depth 1 https://github.com/Magda-la/flashpoint.git
 cd flashpoint/engine
 cargo build --release --locked
 umask 077
@@ -75,6 +77,6 @@ Real trace from the small 2-vCPU Proxmox guest. The last of three streamed waves
 
 ## Build with us
 
-Core is a **preview**. Do not assume hostile multi-tenant isolation. Use [mutual TLS](engine/TLS.md) on private networks. [Contribute a benchmark](CONTRIBUTING.md), [report a bug](https://github.com/Magda-la/flashpoint/issues) or review [security boundaries](SECURITY.md).
+Core 0.2.0 targets **reviewed workloads on dedicated runners**. [Release notes](CHANGELOG.md). Do not assume hostile multi-tenant isolation. Use [mutual TLS](engine/TLS.md) on private networks. [Contribute a benchmark](CONTRIBUTING.md), [report a bug](https://github.com/Magda-la/flashpoint/issues) or review [security boundaries](SECURITY.md).
 
 Looking for the original Python spawner? [Legacy documentation](LEGACY.md). Its API and installer are separate from Core.

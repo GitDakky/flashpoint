@@ -22,6 +22,7 @@ struct Config {
     binary: PathBuf,
     state: PathBuf,
     memory: PathBuf,
+    prefetch_limit: u64,
     root: PathBuf,
     budget: Duration,
 }
@@ -68,6 +69,7 @@ fn config() -> Result<Config> {
         state,
         memory,
         root,
+        prefetch_limit: prefetch_bytes()?,
         budget: Duration::from_secs(seconds),
     })
 }
@@ -82,7 +84,22 @@ fn warm_count() -> Result<usize> {
         Ok(n) => fc_pool::count(&n),
     }
 }
+fn prefetch_bytes() -> Result<u64> {
+    let raw = match env::var("FP_FC_PREFETCH_MIB") {
+        Err(env::VarError::NotPresent) => return Ok(0),
+        value => value.context("invalid FP_FC_PREFETCH_MIB")?,
+    };
+    let mib = raw.parse::<u64>().context("invalid FP_FC_PREFETCH_MIB")?;
+    ensure!(
+        mib <= 256 && raw.bytes().all(|b| b.is_ascii_digit()),
+        "FP_FC_PREFETCH_MIB must be 0..256"
+    );
+    Ok(mib << 20)
+}
 pub async fn warmup() -> Result<()> {
+    if prefetch_bytes()? != 0 {
+        prefetch(&config().context("Firecracker unavailable")?).await?;
+    }
     let n = warm_count()?;
     if n != 0 {
         ensure!(
@@ -135,6 +152,87 @@ pub async fn run(input: Value, attempt: &str) -> Result<Value> {
     .await
 }
 
+// Only the OS file cache is shared. Keep no snapshot contents, VM or guest handle.
+struct Prefetch {
+    source: fs::Metadata,
+    bytes: u64,
+    us: u64,
+}
+fn same_memory(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    a.dev() == b.dev()
+        && a.ino() == b.ino()
+        && a.len() == b.len()
+        && a.ctime() == b.ctime()
+        && a.ctime_nsec() == b.ctime_nsec()
+}
+fn read_prefix(path: &Path, limit: u64) -> Result<Prefetch> {
+    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    let start = Instant::now();
+    let mut file = fs::File::options()
+        .read(true)
+        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+        .open(path)?;
+    let source = file.metadata()?;
+    ensure!(
+        source.is_file() && source.len() > 0 && source.permissions().mode() & 0o022 == 0,
+        "invalid snapshot memory"
+    );
+    let bytes = source.len().min(limit);
+    let mut buf = [0; 65536];
+    let mut left = bytes;
+    while left > 0 {
+        let n = left.min(buf.len() as u64) as usize;
+        file.read_exact(&mut buf[..n])?;
+        left -= n as u64;
+    }
+    ensure!(
+        same_memory(&source, &file.metadata()?),
+        "snapshot memory changed during prefetch"
+    );
+    Ok(Prefetch {
+        source,
+        bytes,
+        us: start.elapsed().as_micros() as u64,
+    })
+}
+async fn prefetch(cfg: &Config) -> Result<Option<&'static Prefetch>> {
+    // Initialise inside the blocking task: cancelling a waiting mission cannot
+    // start another scan. A failed read stays failed until process restart.
+    static CACHE: std::sync::OnceLock<Result<Prefetch>> = std::sync::OnceLock::new();
+    let limit = cfg.prefetch_limit;
+    if limit == 0 {
+        return Ok(None);
+    }
+    let result = match CACHE.get() {
+        Some(done) => done,
+        None => {
+            let path = cfg.memory.clone();
+            // Queue concurrent cold starts asynchronously, not on blocking threads.
+            static GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+            timeout(cfg.budget, async {
+                let _guard = GATE.lock().await;
+                if let Some(done) = CACHE.get() {
+                    return Ok(done);
+                }
+                tokio::task::spawn_blocking(move || CACHE.get_or_init(|| read_prefix(&path, limit)))
+                    .await
+            })
+            .await
+            .context("snapshot prefetch deadline")??
+        }
+    };
+    let report = result
+        .as_ref()
+        .map_err(|e| anyhow::anyhow!("snapshot prefetch: {e:#}"))?;
+    ensure!(
+        same_memory(&report.source, &cfg.memory.metadata()?)
+            && report.bytes == limit.min(report.source.len()),
+        "snapshot memory changed; restart runner"
+    );
+    Ok(Some(report))
+}
+
 struct Work(PathBuf);
 impl Drop for Work {
     fn drop(&mut self) {
@@ -151,6 +249,7 @@ fn encode(input: Value, attempt: &str) -> Result<Vec<u8>> {
 struct Vm {
     child: tokio::process::Child,
     work: Work,
+    prefetch: Option<&'static Prefetch>,
     guest: BufReader<UnixStream>,
     restore_us: u64,
     ready_us: u64,
@@ -172,6 +271,12 @@ async fn launch(cfg: &Config, input: Value, attempt: &str) -> Result<Value> {
     outcome
 }
 async fn prepare(cfg: &Config) -> Result<Vm> {
+    let deadline = tokio::time::Instant::now() + cfg.budget;
+    let prefetch = prefetch(cfg).await?;
+    ensure!(
+        tokio::time::Instant::now() < deadline,
+        "Firecracker deadline"
+    );
     let dir = cfg.root.join(&Uuid::new_v4().simple().to_string()[..20]);
     ensure!(
         dir.join("guest.sock").as_os_str().len() < 104,
@@ -190,7 +295,7 @@ async fn prepare(cfg: &Config) -> Result<Vm> {
         .kill_on_drop(true)
         .spawn()
         .context("Firecracker spawn")?;
-    let outcome = timeout(cfg.budget, async {
+    let outcome = tokio::time::timeout_at(deadline, async {
         tokio::select! {
             status = child.wait() => anyhow::bail!("Firecracker exited early: {}",status?),
             reply = restore(cfg,&work.0,started) => reply,
@@ -203,6 +308,7 @@ async fn prepare(cfg: &Config) -> Result<Vm> {
         Ok((guest, restore_us)) => Ok(Vm {
             child,
             work,
+            prefetch,
             guest,
             restore_us,
             ready_us: started.elapsed().as_micros() as u64,
@@ -285,6 +391,10 @@ impl Vm {
         .context("Firecracker deadline")??;
         let mut receipt = json!({"result":result,"restore_us":self.restore_us,"ready_us":self.ready_us,
             "warm":dispatch.is_some(),"vm_id":self.work.0.file_name().and_then(|s|s.to_str())});
+        if let Some(report) = self.prefetch {
+            receipt["prefetch_bytes"] = json!(report.bytes);
+            receipt["prefetch_us"] = json!(report.us);
+        }
         if let Some(start) = dispatch {
             receipt["ready_before_dispatch"] = json!(self.ready <= start);
             receipt["checkout_us"] = json!(checkout.duration_since(start).as_micros() as u64);

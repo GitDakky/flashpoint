@@ -103,6 +103,8 @@ try:
             FP_ASYNC_CLEANUP="1",
             FP_CLEANUP_SLOTS="6",
         )
+        if os.getenv("LAB_IGNITE") == "1":
+            env.update(FP_PIPELINE="1", FP_ADAPTIVE_CREATE="1", FP_WASM_READY="6")
         p = sp.Popen([exe, "serve", str(d / name)], env=env, text=True, stderr=sp.PIPE)
         servers.append(p)
         line = p.stderr.readline()

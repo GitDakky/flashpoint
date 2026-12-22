@@ -42,6 +42,7 @@ def stage():
             Path("lab/guest_wave.py"),
             Path("lab/native_wave.py"),
             Path("tests/firecracker_warm.py"),
+            Path("tests/tls.py"),
             Path("lab/runtime_compare.py"),
         ]:
             info = tarfile.TarInfo(p.name)

@@ -38,26 +38,34 @@ async fn snapshot(http: &Client, peer: Peer) -> Result<Host> {
     })
 }
 
-fn allocate(hosts: &mut [Host], n: usize) -> Result<()> {
+fn allocate(hosts: &mut [Host], n: usize, reuse: bool) -> Result<()> {
     let total: usize = hosts.iter().map(|h| h.limit).sum();
     ensure!(
         n <= total,
         "requested {n} warm containers; fleet limit is {total}"
     );
-    // Choose the least next load/weight. Probe bounds weights at 256, so
-    // distinct fractions differ by at least 1/65536. Manifest order breaks ties.
-    let rank = |next: usize, weight: usize| next * 65536 / weight;
+    // Profile weights are bounded at 10,000; scaling by 10^8 preserves rank.
+    // Existing stock has zero cold cost. Manifest order breaks ties.
+    let rank = |next: usize, h: &Host| {
+        (if reuse {
+            next.saturating_sub(h.ready)
+        } else {
+            next
+        }) as u64
+            * 100_000_000
+            / h.weight as u64
+    };
     let mut queue: BinaryHeap<_> = hosts
         .iter()
         .enumerate()
-        .map(|(i, h)| Reverse((rank(1, h.weight), i)))
+        .map(|(i, h)| Reverse((rank(1, h), i)))
         .collect();
     for _ in 0..n {
         let Reverse((_, i)) = queue.pop().context("no remaining warm capacity")?;
         let h = &mut hosts[i];
         h.target += 1;
         if h.target < h.limit {
-            queue.push(Reverse((rank(h.target + 1, h.weight), i)));
+            queue.push(Reverse((rank(h.target + 1, h), i)));
         }
     }
     Ok(())
@@ -75,10 +83,28 @@ async fn apply(http: &Client, h: &Host) -> Result<()> {
     Ok(())
 }
 
-async fn reconcile(http: &Client, peers: Vec<Peer>, n: usize) -> Result<Value> {
+type Rates = Option<std::collections::HashMap<String, usize>>;
+async fn reconcile(
+    http: &Client,
+    peers: Vec<Peer>,
+    n: usize,
+    rates: Rates,
+    write: bool,
+) -> Result<Value> {
     use futures_util::future::{join_all, try_join_all};
     let mut hosts = try_join_all(peers.into_iter().map(|p| snapshot(http, p))).await?;
-    allocate(&mut hosts, n)?;
+    if let Some(r) = &rates {
+        ensure!(r.len() == hosts.len(), "profile mismatch");
+        for h in &mut hosts {
+            h.weight = *r.get(&h.peer.id).context("missing rate")?;
+        }
+    }
+    allocate(&mut hosts, n, rates.is_some())?;
+    if !write {
+        return Ok(
+            json!({"ok":true,"target":n,"runners":hosts.iter().map(|h|json!({"runner":h.peer.id,"target":h.target,"ready":h.ready,"cold":h.target.saturating_sub(h.ready)})).collect::<Vec<_>>()}),
+        );
+    }
     // Even coincidentally full pools must adopt the target for future refills.
     let outcomes = join_all(hosts.iter().map(|h| apply(http, h))).await;
     for (h, result) in hosts.iter().zip(outcomes) {
@@ -118,6 +144,9 @@ async fn reconcile(http: &Client, peers: Vec<Peer>, n: usize) -> Result<Value> {
 }
 
 pub(super) async fn warm(spec: &str, n: usize) -> Result<Value> {
+    provision(spec, n, None, true).await
+}
+pub(super) async fn provision(spec: &str, n: usize, rates: Rates, write: bool) -> Result<Value> {
     ensure!(spec.starts_with('@'), "warm requires a pinned manifest");
     let secs = match env::var("FP_WARM_TIMEOUT_SECS") {
         Ok(s) => s.parse::<u64>()?,
@@ -130,7 +159,7 @@ pub(super) async fn warm(spec: &str, n: usize) -> Result<Value> {
     );
     tokio::time::timeout(
         Duration::from_secs(secs),
-        reconcile(&client()?, peers(spec)?, n),
+        reconcile(&client()?, peers(spec)?, n, rates, write),
     )
     .await
     .context("warm reconciliation timed out; targets may still be active")?

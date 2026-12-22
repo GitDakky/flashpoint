@@ -82,7 +82,18 @@ with tempfile.TemporaryDirectory() as base:
         warm(1)
         after = ids(scopes[0], True)
         assert len(after) == 1 and result['container'] not in after
-        warm(2)
+        trace=Path(base,'trace')
+        with trace.open('w') as f:
+            for i in range(3):
+                for row in [dict(event='plan',total=2),dict(event='dispatch',kind='docker',ids=['a','b']),dict(event='end',ok=True)]:
+                    print(json.dumps(dict(row,wave=str(i))),file=f)
+        rates=Path(base,'rates');rates.write_text(json.dumps({'warm0':1,'warm1':2}))
+        args=[exe,'ignite','@'+str(manifest),str(trace),'2',str(rates)]
+        before=json.loads(sp.check_output(args,env=keys,timeout=30))
+        assert [r['cold'] for r in before['runners']]==[0,1] and not ids(scopes[1],True)
+        ready=json.loads(sp.check_output(args+['--apply'],env=keys,timeout=30))
+        assert ready['ready']==2 and ids(scopes[0],True)==after
+        print('verified preview, preprovisioning and existing ID retained')
         assert all(len(ids(scope,True))==1 for scope in scopes[:2])
         warm(0)
         assert ids(scopes[2], True) == fixed

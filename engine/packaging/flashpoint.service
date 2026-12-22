@@ -1,0 +1,40 @@
+[Unit]
+Description=Flashpoint Core | reviewed WebAssembly runner
+After=local-fs.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=flashpoint
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/flashpoint
+EnvironmentFile=/etc/flashpoint/runner.env
+Environment=FP_BIND=127.0.0.1 FP_PORT=2880 FP_SLOTS=2 FP_WASM=/etc/flashpoint/module.wasm
+ExecStart=/opt/flashpoint/current/flashpoint serve /var/lib/flashpoint/jobs.db
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryDenyWriteExecute=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryMax=512M
+TasksMax=128
+CPUQuota=200%
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=300
+
+[Install]
+WantedBy=multi-user.target

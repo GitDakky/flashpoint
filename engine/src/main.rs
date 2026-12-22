@@ -317,10 +317,41 @@ impl Engine {
 #[tokio::main]
 async fn main() -> Result<()> {
     let mut args = env::args().skip(1);
-    let command = args.next().context("run|get|serve DATABASE")?;
+    let command = args.next().context("See flashpoint --help")?;
+    match command.as_str() {
+        "--version" | "-V" => {
+            println!("flashpoint {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        "--help" | "-h" => {
+            println!(
+                "Flashpoint Core {} | Parallel sandbox execution\n{}",
+                env!("CARGO_PKG_VERSION"),
+                include_str!("../usage.txt")
+            );
+            return Ok(());
+        }
+        _ => {}
+    }
     let path = args.next().context("database path required")?;
     if matches!(command.as_str(), "fleet-stream" | "hot-stream") {
         return fleet::stream_waves(&path, command == "hot-stream").await;
+    }
+    if command == "ignite" {
+        let trace = args
+            .next()
+            .context("ignite @manifest TRACE CAP RATES [--apply]")?;
+        let cap = args.next().context("cap")?.parse()?;
+        let rates = args.next().context("rates")?;
+        let apply = match args.next().as_deref() {
+            Some("--apply") => true,
+            None => false,
+            _ => anyhow::bail!("expected --apply"),
+        };
+        ensure!(args.next().is_none());
+        let output = fleet::ignite(&path, &trace, cap, &rates, apply).await?;
+        println!("{output}");
+        return Ok(());
     }
     if command == "warm" {
         let n = args.next().context("warm @manifest COUNT")?.parse()?;

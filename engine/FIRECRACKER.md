@@ -21,6 +21,26 @@ COUNT=32 FP_SLOTS=2 python3 tests/firecracker_kvm.py --kvm
 
 The binary, memory and state must be non-empty regular files without group/other write permission. Keep root path under 70 bytes. `FP_SECONDS` defaults to 30 (1–300); the engine's slots bound concurrency. Enablement is a configuration check, not proof KVM or restore works. Missing configuration, non-Linux host or restore failure never selects another backend.
 
+## Optional memory page-cache prefetch
+
+`FP_FC_PREFETCH_MIB` is an ASCII decimal integer from 0 to 256. Unset or 0 disables it. With a positive value, `serve` reads the beginning of `FP_FC_MEMORY` before starting workers or listening, even without a warm pool. `run` reads on first VM preparation, inside the cold attempt deadline. Concurrent launches and replacements share one scan per runner process. A blocking task reads exactly the smaller of the requested prefix or file length using a 64 KiB buffer. Kernel readahead and eviction are outside that byte limit; pages are neither pinned nor guaranteed resident. Only the host file cache is warmed. Firecracker still loads the original File backend into a fresh one-shot VMM; no guest, socket or writable memory is recycled.
+
+Invalid settings reject server startup or disable the CLI adapter. Read failure is cached until restart. A changed memory file (device, inode, length or change timestamp) fails preparation; this check does **not** replace trusted, immutable paths. Restart after changing snapshots. `FP_SECONDS` bounds the server's prefetch wait separately from pool startup; an in-flight filesystem read may outlive a timeout. No alternative execution backend is selected.
+
+Enabled receipts repeat the same process-level `prefetch_bytes` and `prefetch_us` (file open through completed read). Do not sum them. Both are absent when disabled. `restore_us` and `ready_us` exclude prefetch. Reading unused pages can hurt startup or displace useful cache; measure total time as well as restore latency.
+
+On the dedicated Linux host with the exports and release build above, keep both Python harnesses together and compare equal snapshot, slots and host load:
+
+```sh
+set -e
+for mib in 0 32 32 0; do
+  FP_FC_PREFETCH_MIB=$mib COUNT=32 FP_SLOTS=2 python3 tests/firecracker_kvm.py --kvm
+  FP_FC_PREFETCH_MIB=$mib FP_FC_WARM=2 python3 tests/firecracker_warm.py --kvm
+done
+```
+
+Both harnesses check prefetch receipts and unique VM IDs. Compare CLI `wall_s`, `missions_per_s`, restore and ready percentiles, and warm `startup_s` (through listening), first-wave hits and replacement timings. The loop can inherit cached pages across runs. For cold-cache comparisons start each arm from equivalent fresh lab hosts or reboots; never flush a shared host's caches. A lower restore percentile alone is not an end-to-end speedup.
+
 ## Wire contract and measurements
 
 `[{"id":"probe","microvm":{"nonce":"example"}}]` supplies input data only. Each attempt gets a newly created 0700 directory and fresh child with cleared environment, null stdio and `--api-sock api.sock`. The engine sends HTTP `PUT /snapshot/load` over this Unix socket with `snapshot_path`, File `mem_backend` (`backend_path` = memory file) and `resume_vm:true`. Only 204 is success. It connects to `guest.sock`, sends `CONNECT 5252\n`, expects `OK <decimal-port>\n`, then exchanges one UTF-8 JSON line each way (65,536 bytes including LF):

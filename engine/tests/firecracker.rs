@@ -13,6 +13,7 @@ pub mod adapter {
             binary: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/firecracker_peer.py"),
             state: root.join("state"),
             memory: root.join("mem"),
+            prefetch_limit: 0,
             budget: Duration::from_secs(3),
         };
         let id = Uuid::new_v4().to_string();
@@ -36,6 +37,7 @@ pub mod adapter {
                 assert_eq!(v["result"], json!({"path":"ignored"}));
                 assert!(v["restore_us"].is_u64());
                 assert_eq!(v["warm"], false);
+                assert!(v.get("prefetch_bytes").is_none() && v.get("prefetch_us").is_none());
             } else {
                 assert!(r.unwrap_err().to_string().contains(error), "{mode}");
             }
@@ -62,6 +64,7 @@ pub mod adapter {
             state: root.join("state"),
             memory: root.join("mem"),
             root,
+            prefetch_limit: 0,
             budget: Duration::from_secs(3),
         })
     }
@@ -72,6 +75,59 @@ pub mod adapter {
             .filter(|d| d.path().is_dir())
             .map(|d| d.file_name().into_string().unwrap())
             .collect()
+    }
+    #[tokio::test]
+    async fn prefetch_once_for_cold_and_replacements() -> Result<()> {
+        let mut cfg = fixture("echo")?;
+        let root = cfg.root.clone();
+        let _cleanup = Work(root.clone());
+        cfg.prefetch_limit = 1 << 20;
+        let original = vec![42u8; (1 << 20) + 19];
+        fs::write(&cfg.memory, &original)?;
+        let (a, b) = tokio::join!(launch(&cfg, json!(1), "a"), launch(&cfg, json!(2), "b"));
+        let first = prefetch(&cfg).await?.unwrap();
+        assert!(std::ptr::eq(first, prefetch(&cfg).await?.unwrap()));
+        let a = a?;
+        let b = b?;
+        assert_eq!(a["prefetch_bytes"], 1 << 20);
+        assert!(a["prefetch_us"].is_u64());
+        assert_eq!(a["prefetch_us"], b["prefetch_us"]);
+        assert_ne!(a["vm_id"], b["vm_id"]);
+        let pool = fc_pool::Pool::start(cfg, 1).await?;
+        let c = pool.run(json!(3), "c", true).await?;
+        let d = pool.run(json!(4), "d", false).await?;
+        pool.shutdown().await?;
+        assert_ne!(c["vm_id"], d["vm_id"]);
+        assert_eq!(d["prefetch_us"], a["prefetch_us"]);
+        assert_eq!(fs::read(root.join("mem"))?, original);
+        fs::write(root.join("new"), original)?;
+        fs::rename(root.join("new"), root.join("mem"))?;
+        let mut changed = fixture("echo")?;
+        let _other = Work(changed.root.clone());
+        changed.memory = root.join("mem");
+        changed.prefetch_limit = 1 << 20;
+        assert!(
+            launch(&changed, json!(0), "e")
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("memory changed")
+        );
+        assert!(stock(&root).is_empty());
+        Ok(())
+    }
+    #[test]
+    fn prefetch_short_and_invalid_files() -> Result<()> {
+        let cfg = fixture("echo")?;
+        let _cleanup = Work(cfg.root.clone());
+        assert!(read_prefix(&cfg.memory, 1024).is_err());
+        fs::write(&cfg.memory, [])?;
+        assert!(read_prefix(&cfg.memory, 1024).is_err());
+        fs::write(&cfg.memory, b"abc")?;
+        assert_eq!(read_prefix(&cfg.memory, 1024)?.bytes, 3);
+        fs::set_permissions(&cfg.memory, fs::Permissions::from_mode(0o666))?;
+        assert!(read_prefix(&cfg.memory, 1024).is_err());
+        Ok(())
     }
     #[tokio::test]
     async fn warm_one_shot_and_drain() -> Result<()> {
@@ -213,6 +269,44 @@ pub mod adapter {
                     .contains("requires serve")
             );
             shutdown().await?;
+        }
+        Ok(())
+    }
+    #[tokio::test]
+    async fn invalid_prefetch_blocks_startup() -> Result<()> {
+        if env::var_os("FP_TEST_PREFETCH").is_some() {
+            if let Ok(expected) = env::var("FP_TEST_EXPECTED") {
+                assert_eq!(prefetch_bytes()?, expected.parse::<u64>()? << 20);
+                return Ok(());
+            }
+            let err = warmup().await.unwrap_err();
+            assert!(format!("{err:#}").contains("FP_FC_PREFETCH_MIB"));
+        } else {
+            for value in [None, Some("0"), Some("1"), Some("256")] {
+                let mut command = Command::new(env::current_exe()?);
+                command
+                    .env_clear()
+                    .env("FP_TEST_PREFETCH", "1")
+                    .env("FP_TEST_EXPECTED", value.unwrap_or("0"));
+                if let Some(v) = value {
+                    command.env("FP_FC_PREFETCH_MIB", v);
+                }
+                let output = command
+                    .args(["--exact", "adapter::invalid_prefetch_blocks_startup"])
+                    .output()
+                    .await?;
+                ensure!(output.status.success(), "failed {value:?}");
+            }
+            for value in ["", "-1", "+1", " 1", "257", "1.5", "999999999999999999999"] {
+                let output = Command::new(env::current_exe()?)
+                    .env_clear()
+                    .env("FP_TEST_PREFETCH", "1")
+                    .env("FP_FC_PREFETCH_MIB", value)
+                    .args(["--exact", "adapter::invalid_prefetch_blocks_startup"])
+                    .output()
+                    .await?;
+                ensure!(output.status.success(), "accepted {value:?}");
+            }
         }
         Ok(())
     }

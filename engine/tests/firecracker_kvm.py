@@ -8,6 +8,8 @@ import sys
 import time
 import uuid
 
+from firecracker_warm import configure_prefetch, verify_prefetch
+
 
 def require(ok, message):
     if not ok:
@@ -20,6 +22,7 @@ def main():
             and os.access('/dev/kvm', os.R_OK | os.W_OK), 'requires accessible Linux KVM')
     require(os.geteuid() != 0, 'use a dedicated unprivileged user')
     env = {key: os.environ[key] for key in ('FP_FC_BIN', 'FP_FC_MEMORY', 'FP_FC_STATE', 'FP_FC_ROOT')}
+    expected_bytes = configure_prefetch(env)
     root = Path(env['FP_FC_ROOT'])
     require(root.is_absolute() and root.is_dir() and not any(root.iterdir()), 'need empty dedicated workspace')
     n, slots = int(os.getenv('COUNT', '8')), int(os.getenv('FP_SLOTS', '1'))
@@ -37,12 +40,15 @@ def main():
     require(proc.returncode == 0, f'wave failed: {proc.stdout[:1000]}')
     wave = json.loads(proc.stdout)
     require(wave['ok'] is True and len(wave['results']) == n, 'incomplete wave')
-    attempts, restore, ready = set(), [], []
+    attempts, used, restore, ready = set(), set(), [], []
     for row in wave['results']:
         a = row['attempt']
         require(row['ok'] is True and a and a not in attempts, 'failed or duplicate attempt')
         attempts.add(a)
         out = row['output']
+        vm = out['vm_id']
+        require(vm and vm not in used and out['warm'] is False, 'reused VM or warm dispatch')
+        used.add(vm)
         expected = dict(echo={'nonce': jobs.pop(row['id'])}, count=1, attempt=a)
         require(out['result'] == expected, 'guest identity, echo or isolation failed')
         require(0 <= out['restore_us'] <= out['ready_us'] <= row['finished_us'], 'invalid timings')
@@ -52,7 +58,8 @@ def main():
     def stats(values):
         return {f'p{q}': sorted(values)[math.ceil(n*q/100)-1] for q in (50, 95, 99)}
 
-    print(json.dumps(dict(count=n, slots=slots, wall_s=wall, missions_per_s=n/wall,
+    prefetch = verify_prefetch([r['output'] for r in wave['results']], expected_bytes)
+    print(json.dumps(dict(count=n, slots=slots, prefetch=prefetch, wall_s=wall, missions_per_s=n/wall,
                           wave_us=wave['elapsed_us'], restore_us=stats(restore), ready_us=stats(ready))))
 
 

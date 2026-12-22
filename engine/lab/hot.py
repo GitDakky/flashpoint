@@ -57,6 +57,7 @@ class Runner:
             token=self.peer[3],
             slots=self.peer[2],
             digest=os.environ["LAB_SHA"],
+            ignite=ignite,
             image=None if compare else os.environ["LAB_IMAGE"],
         )
         self.start = self.relay(self.peer, "start")
@@ -115,7 +116,6 @@ def wave(tag, n, hot=False, reject=False, adaptive=False):
     p.stdin.flush()
     line = p.stdout.readline()
     wall = time.monotonic() - t
-    (home / (tag + str(n) + ".json")).write_text(line)
     v = json.loads(line)
     if reject:
         assert (
@@ -149,6 +149,9 @@ def wave(tag, n, hot=False, reject=False, adaptive=False):
             else:
                 assert o == i * i
     assert not ids
+    from result import publish
+
+    publish(home / (tag + str(n) + ".json"), v)
     report = dict(
         tag=tag,
         n=n,
@@ -163,6 +166,8 @@ def wave(tag, n, hot=False, reject=False, adaptive=False):
 
 
 compare = os.environ.get("LAB_COMPARE") == "1"
+ignite = os.getenv("LAB_IGNITE") == "1"
+assert not (ignite and compare)
 baseline = False
 clients = {}
 runners = []
@@ -198,7 +203,44 @@ try:
             ),
             text=True,
         )
-    if compare:
+    if ignite:
+        for i in range(3):
+            for _ in range(20):
+                if all(
+                    r.relay(r.peer, "capacity")["ready"]["docker"] == r.peer[2]
+                    for r in runners
+                ):
+                    break
+                time.sleep(0.25)
+            wave(f"history{i}-", 8, True)
+
+        def resize(n):
+            return json.loads(
+                subprocess.check_output(
+                    [dual.exe, "warm", "@" + str(path), str(n)], timeout=100
+                )
+            )
+
+        assert resize(0)["ready"] == 0
+        rates = home / "rates"
+        rates.write_text(json.dumps({r.peer[1]: r.peer[2] for r in runners}))
+        args = [
+            dual.exe,
+            "ignite",
+            "@" + str(path),
+            str(home / "trace.jsonl"),
+            "8",
+            str(rates),
+        ]
+        preview = json.loads(subprocess.check_output(args, timeout=60))
+        assert sum(h["cold"] for h in preview["runners"]) == 8
+        t = time.monotonic()
+        filled = json.loads(subprocess.check_output(args + ["--apply"], timeout=100))
+        print("distributed fill", time.monotonic() - t, filled, flush=True)
+        assert filled["ready"] == 8 and all(h["ready"] > 0 for h in filled["runners"])
+        wave("predicted-", 8, True)
+        assert resize(0)["ready"] == 0
+    elif compare:
         wave("learn-", 2048, adaptive=True)
         for i, mode in enumerate([False, True, True, False, False, True]):
             wave(

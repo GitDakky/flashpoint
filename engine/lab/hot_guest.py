@@ -9,6 +9,7 @@ for line in sys.stdin.buffer:
         "start",
         "capacity",
         "waves",
+        "warm",
         "stop",
     )
     proc = subprocess.run(

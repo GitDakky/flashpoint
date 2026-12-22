@@ -17,17 +17,27 @@ use std::{
 use tokio::{sync::Notify, time::timeout};
 use uuid::Uuid;
 
+#[path = "ctr_snapshot.rs"]
+mod ctr_snapshot;
+
 const NS: &str = "flashpoint-native";
 const RPC: Duration = Duration::from_secs(4);
 const LIMIT: usize = 65536;
 
 pub fn enabled() -> bool {
-    env::var_os("FP_CTR_ROOTFS").is_some()
+    env::var_os("FP_CTR_ROOTFS").is_some() || env::var_os(ctr_snapshot::ENV).is_some()
 }
 
 fn rootfs() -> Result<String> {
     let root = env::var("FP_CTR_ROOTFS").context("FP_CTR_ROOTFS required")?;
-    let path = Path::new(&root);
+    check_root(Path::new(&root))?;
+    Ok(root)
+}
+fn check_root(path: &Path) -> Result<()> {
+    check_ancestry(path)?;
+    check_layout(path, 0)
+}
+fn check_ancestry(path: &Path) -> Result<()> {
     ensure!(
         path.is_absolute()
             && path.parent().is_some()
@@ -43,8 +53,7 @@ fn rootfs() -> Result<String> {
             "unsafe rootfs ancestry"
         );
     }
-    check_layout(path, 0)?;
-    Ok(root)
+    Ok(())
 }
 
 pub(super) fn check_layout(path: &Path, owner: u32) -> Result<()> {
@@ -175,13 +184,25 @@ struct Job {
     tasks: TasksClient<Channel>,
     id: String,
     token: String,
+    view: Option<ctr_snapshot::View>,
+    container_requested: bool,
     created: bool,
     task_requested: bool,
     stopped: bool,
 }
 impl Job {
     async fn execute(&mut self, spec: Value, stdout: String, attempt: String) -> Result<()> {
+        let (snapshotter, snapshot_key, rootfs) = match &mut self.view {
+            Some(view) => (
+                ctr_snapshot::PLUGIN.into(),
+                view.key().to_owned(),
+                view.create().await?,
+            ),
+            None => Default::default(),
+        };
         let container = api::Container {
+            snapshotter,
+            snapshot_key,
             id: self.id.clone(),
             labels: [
                 ("fp.owner".into(), self.token.clone()),
@@ -198,6 +219,7 @@ impl Job {
             }),
             ..Default::default()
         };
+        self.container_requested = true;
         self.containers
             .create(req(api::CreateContainerRequest {
                 container: Some(container),
@@ -206,15 +228,22 @@ impl Job {
             .context("container create")?;
         self.created = true;
         self.task_requested = true;
-        self.tasks
+        let task = self
+            .tasks
             .create(req(api::CreateTaskRequest {
                 container_id: self.id.clone(),
+                rootfs: rootfs.clone(),
                 stdout,
                 stderr: "/dev/null".into(),
                 ..Default::default()
             }))
             .await
-            .context("task create")?;
+            .context("task create")?
+            .into_inner();
+        if self.view.is_some() {
+            ensure!(task.container_id == self.id, "wrong task identity");
+            ctr_snapshot::verify_task(task.pid, &rootfs)?;
+        }
         self.tasks
             .start(req(api::StartRequest {
                 container_id: self.id.clone(),
@@ -239,6 +268,15 @@ impl Job {
         Ok(())
     }
     async fn cleanup(&mut self) -> Result<()> {
+        if self.container_requested {
+            self.cleanup_container().await?;
+        }
+        if let Some(view) = &mut self.view {
+            view.cleanup().await.context("snapshot cleanup")?;
+        }
+        Ok(())
+    }
+    async fn cleanup_container(&mut self) -> Result<()> {
         let get = || {
             req(api::GetContainerRequest {
                 id: self.id.clone(),
@@ -248,6 +286,12 @@ impl Job {
             Err(e) if e.code() == Code::NotFound && !self.created => return Ok(()),
             r => {
                 let c = r?.into_inner().container.context("missing container")?;
+                if let Some(view) = &self.view {
+                    ensure!(
+                        c.snapshot_key == view.key() && c.snapshotter == ctr_snapshot::PLUGIN,
+                        "foreign snapshot binding"
+                    );
+                }
                 ensure!(
                     c.id == self.id && c.labels.get("fp.owner") == Some(&self.token),
                     "foreign container"
@@ -313,7 +357,15 @@ pub async fn run(argv: Vec<String>, attempt: &str) -> Result<Value> {
         cfg!(all(target_os = "linux", target_arch = "x86_64")) && enabled(),
         "native containerd disabled or unsupported"
     );
-    let spec = spec(&rootfs()?, &argv);
+    let parent = ctr_snapshot::select(
+        env::var_os(ctr_snapshot::ENV),
+        env::var_os("FP_CTR_ROOTFS").is_some(),
+    )?;
+    let spec = if parent.is_some() {
+        spec("rootfs", &argv)
+    } else {
+        spec(&rootfs()?, &argv)
+    };
     let attempt = attempt.to_owned();
     // Detach the lifecycle from caller cancellation, not from its own deadlines.
     tokio::spawn(async move {
@@ -323,11 +375,16 @@ pub async fn run(argv: Vec<String>, attempt: &str) -> Result<Value> {
         )
         .await??;
         let id = format!("fp-{}", Uuid::new_v4());
+        let token = Uuid::new_v4().to_string();
+        let view =
+            parent.map(|parent| ctr_snapshot::View::new(ch.clone(), parent, &token, &attempt));
         let mut job = Job {
+            view,
+            container_requested: false,
             containers: ContainersClient::new(ch.clone()),
             tasks: TasksClient::new(ch),
             id: id.clone(),
-            token: Uuid::new_v4().to_string(),
+            token,
             created: false,
             task_requested: false,
             stopped: false,
@@ -351,9 +408,16 @@ pub async fn run(argv: Vec<String>, attempt: &str) -> Result<Value> {
             tokio::join!(lifecycle, timeout(Duration::from_secs(30), pipes.read()));
         pipes.close().context("FIFO cleanup")?;
         if let Err(e) = result {
+            if let Some(view) = &job.view {
+                bail!("{NS}/{id} snapshot {}: {e:#}", view.key())
+            }
             bail!("{NS}/{id}: {e:#}")
         }
-        Ok(json!({"container":id,"stdout":output.context("stdout timeout")??}))
+        let mut result = json!({"container":id,"stdout":output.context("stdout timeout")??});
+        if let Some(view) = job.view {
+            result["snapshot"] = json!(view.key());
+        }
+        Ok(result)
     })
     .await?
 }

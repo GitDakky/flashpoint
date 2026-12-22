@@ -28,7 +28,7 @@ def execute(req):
     op = req["op"]
 
     def call(port, data=None):
-        path = "capacity" if data is None else "waves"
+        path = "capacity" if data is None else op
         r = urllib.request.Request(
             f"http://127.0.0.1:{port}/v2/{path}",
             data=data,
@@ -57,6 +57,16 @@ def execute(req):
                 FP_SOCKET="/var/run/docker.sock",
                 FP_IMAGE=req["image"],
                 FP_WARM=str(req["slots"]),
+                **(
+                    dict(
+                        FP_WARM_MAX="32",
+                        FP_PIPELINE="1",
+                        FP_ADAPTIVE_CREATE="1",
+                        FP_WASM_READY="2",
+                    )
+                    if req.get("ignite")
+                    else {}
+                ),
             )
         with open(d / "server.log", "x") as log:
             p = subprocess.Popen(
@@ -93,6 +103,16 @@ def execute(req):
     ).read_bytes().split(b"\0")
     if op == "capacity":
         return call(port)
+    if op == "warm":
+        obj = json.loads(zlib.decompress(base64.b64decode(req["body"])))
+        if (
+            not req.get("ignite")
+            or set(obj) != {"target"}
+            or type(obj["target"]) is not int
+            or not 0 <= obj["target"] <= 32
+        ):
+            raise ValueError("invalid lab target")
+        return call(port, json.dumps(obj).encode())
     if op == "waves":
         data = zlib.decompress(base64.b64decode(req["body"]))
         assert all(

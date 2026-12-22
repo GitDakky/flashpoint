@@ -1,12 +1,20 @@
-# Flashpoint Rust engine | v2 preview
+# Flashpoint Rust engine | Core 0.2.0 · API v2
 
 A local batch executor, not a chatbot. The legacy Python stack beside this directory is unchanged. Rust 2024, Unix, SQLite bundled. No Python runtime dependency. No deployment or image pull at startup.
 
 [Live two-VM benchmarks: WASM, native processes, containerd and warm Firecracker](lab/NATIVE.md)
 
+## Cold starts and burst capacity
+
+[Forecast and pre-fill across hosts](IGNITION.md) · [Docker pipeline and adaptive concurrency](PIPELINE.md) · [containerd snapshots](CTR.md) · [Firecracker prefetch](FIRECRACKER.md) · [Benchmark results](lab/IGNITION.md)
+
+For predictable bursts, provision ahead of time. For interactive work, use a small readiness gate. Neither makes a full Docker pool appear instantly. Measure time to first work and time to full capacity separately.
+
 ## Distributed runners
 
 [Resource-aware scheduling and dual-VM test](FLEET.md). Use `flashpoint fleet @runners.json` with one authenticated endpoint per runner. Loopback by default. Remote binds require [mutual TLS](TLS.md). See [warm fleets](WARM_FLEET.md) and [dashboard](dashboard/README.md). No implicit command fallback or retry after dispatch.
+
+[Predictive multi-host cold provisioning and eager WASM](IGNITION.md)
 
 ## Execution profiles
 

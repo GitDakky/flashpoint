@@ -2,10 +2,26 @@
 use super::*;
 #[path = "adaptive.rs"]
 mod adaptive;
+#[path = "forecast.rs"]
+mod forecast;
 #[path = "live.rs"]
 mod live;
 #[path = "warm_fleet.rs"]
 mod warm_fleet;
+pub async fn ignite(
+    spec: &str,
+    trace: &str,
+    cap: usize,
+    rates: &str,
+    apply: bool,
+) -> Result<Value> {
+    let (n, p90, count) = forecast::predict(trace, cap)?;
+    let mut v = warm_fleet::provision(spec, n, Some(forecast::rates(rates)?), apply).await?;
+    v["samples"] = json!(count);
+    v["p90"] = json!(p90);
+    v["applied"] = json!(apply);
+    Ok(v)
+}
 pub async fn warm(spec: &str, n: usize) -> Result<Value> {
     warm_fleet::warm(spec, n).await
 }

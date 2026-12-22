@@ -71,6 +71,7 @@ class Tunnel(http.server.BaseHTTPRequestHandler):
         if (self.command, self.path) not in [
             ("GET", "/v2/capacity"),
             ("POST", "/v2/waves"),
+            ("POST", "/v2/warm"),
         ]:
             return self.send_error(404)
         size = int(self.headers.get("Content-Length", "0"))
@@ -188,7 +189,9 @@ def bench():
     report["runner_cpu_s"] = sum(r["cpu_s"] for r in report["runners"].values())
     report["verified"] = len(attempts)
     print(json.dumps(report, indent=2))
-    (dest / "report.json").write_text(json.dumps(report, indent=2))
+    from result import publish
+
+    publish(dest / "report.json", report)
 
 
 if __name__ == "__main__":

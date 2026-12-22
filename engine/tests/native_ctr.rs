@@ -117,3 +117,22 @@ async fn live_deadline() {
     .unwrap_err();
     assert!(err.to_string().contains("execution timeout"), "{err:#}");
 }
+#[test]
+fn snapshot_selection_does_not_require_host_root() {
+    if std::env::var_os("FP_CONFIG_TEST_CHILD").is_some() {
+        assert!(enabled());
+        return;
+    }
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .env_clear()
+        .env("FP_CONFIG_TEST_CHILD", "1")
+        .env("FP_CTR_SNAPSHOT_PARENT", "fp-base-lab")
+        .args(["--exact", "snapshot_selection_does_not_require_host_root"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+}

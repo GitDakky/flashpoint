@@ -1,0 +1,14 @@
+# Parallel ignition
+
+## Predict the next burst and provision multiple Docker hosts
+
+Run `flashpoint ignite @runners.json history.jsonl 120 rates.json` before an anticipated burst. The default is a **read-only preview**. Append `--apply` to set absolute targets concurrently, including reductions to zero, and wait until all selected hosts report their targets in one polling round. Use only a dedicated pinned manifest and live-managed runners with explicit `FP_WARM_MAX`. Do not run multiple controllers for a pool. Protect all inputs and rotate traces. Treat timeouts as ambiguous, not permission to retry. See [fleet pool controls](WARM_FLEET.md).
+
+- `history.jsonl` is one closed coordinator `FP_TRACE` file (up to 32 MiB). Use comparable work in a recent window. The forecast is the nearest-rank 90th percentile of the last 32 successful waves with Docker dispatches, minimum three. Failed waves and non-Docker jobs do not count. This predicts **quantity**, not arrival time. Invoke before a scheduled burst; it is not a permanent background controller.
+- `120` is an operator cap, not a guaranteed minimum. The target is the smaller of cap and forecast. Insufficient combined limits fail before any writes.
+- Supply an operator-owned JSON object such as `{"east":4,"west":1}` with exactly one positive integer per pinned runner, up to 10000. Use relative observed cold creation rates on comparable hosts, not their advertised RAM. The planner retains ready stock first, then assigns each missing container to the eligible host with the earliest predicted finish (new units / rate). It does not migrate live work. Preview includes the proposed cold count. Use `warm @runners.json 0` to release managed stock after the burst. Administrative commands require trusted inputs; never treat arbitrary mission data as a profile.
+- Test: `python3 tests/ignite.py` checks the planner. `python3 tests/warm_fleet_docker.py` checks actual scoped local stock. `LAB_IGNITE=1 python3 lab/hot.py` uses two prepared, isolated guests and three real training waves, shrinks both pools to zero, then pre-fills before the fourth. The test uses configured slot ratios, not calibrated rates.
+
+## Eager WebAssembly
+
+The runner loads a trusted module once and explicitly compiles to Wasmi interpreter bytecode eagerly. This is not native AOT or a serialised executable. Its immutable linker and engine are shared, including reusable interpreter stack allocations. `FP_WASM_READY=4` additionally pre-instantiates four single-use stores before readiness (0–16, default 0). Each mission owns fresh memory, globals and fuel. No used store returns to the queue. After the first burst further stores are instantiated on demand. Budget up to 16 MiB linear memory per staged store plus runtime overhead; this shifts work to startup. Guest start functions run during preparation and may reject startup. `python3 tests/wasm_ready.py` checks isolation and bounds.

@@ -1,7 +1,13 @@
 use anyhow::Result;
+use std::sync::{Arc, Mutex};
 use wasmi::{Config, Engine, Linker, Module, Store, StoreLimitsBuilder};
+type Fresh = (Store<wasmi::StoreLimits>, wasmi::Instance);
 #[derive(Clone)]
-pub struct Sandbox(Module);
+pub struct Sandbox(
+    Module,
+    Arc<Linker<wasmi::StoreLimits>>,
+    Option<Arc<Mutex<Vec<Fresh>>>>,
+);
 impl Sandbox {
     pub fn supports(&self, kind: &str) -> bool {
         let exports: &[&str] = if kind == "wasm" {
@@ -13,13 +19,36 @@ impl Sandbox {
     }
     pub fn load(path: String) -> Result<Self> {
         let mut cfg = Config::default();
-        cfg.consume_fuel(true);
+        let n = match std::env::var("FP_WASM_READY") {
+            Ok(s) => s.parse::<usize>()?,
+            Err(std::env::VarError::NotPresent) => 0,
+            Err(e) => return Err(e.into()),
+        };
+        anyhow::ensure!(n <= 16, "FP_WASM_READY must be 0..16");
+        cfg.consume_fuel(true)
+            .compilation_mode(wasmi::CompilationMode::Eager)
+            .set_cached_stacks(n.max(2));
         let engine = Engine::new(&cfg);
         let module = Module::new(&engine, std::fs::read(path)?)?;
         anyhow::ensure!(module.imports().next().is_none(), "imports forbidden");
-        Ok(Self(module))
+        let mut sandbox = Self(module, Arc::new(Linker::new(&engine)), None);
+        if n > 0 {
+            let ready = (0..n)
+                .map(|_| sandbox.fresh())
+                .collect::<Result<Vec<_>>>()?;
+            sandbox.2 = Some(Arc::new(Mutex::new(ready)));
+        }
+        Ok(sandbox)
     }
     fn fresh(&self) -> Result<(Store<wasmi::StoreLimits>, wasmi::Instance)> {
+        if let Some(q) = &self.2
+            && let Some(pair) = q
+                .lock()
+                .map_err(|_| anyhow::anyhow!("WASM queue poisoned"))?
+                .pop()
+        {
+            return Ok(pair);
+        }
         let engine = self.0.engine();
         let mut store = Store::new(
             engine,
@@ -33,9 +62,7 @@ impl Sandbox {
         );
         store.limiter(|s| s);
         store.set_fuel(2_000_000)?;
-        let instance = Linker::new(engine)
-            .instantiate(&mut store, &self.0)?
-            .start(&mut store)?;
+        let instance = self.1.instantiate(&mut store, &self.0)?.start(&mut store)?;
         Ok((store, instance))
     }
     pub fn run(&self, input: i64) -> Result<i64> {

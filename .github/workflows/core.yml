@@ -1,0 +1,24 @@
+name: Core
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - run: cargo fmt --check && cargo clippy --locked --all-features --all-targets -- -D warnings
+      - run: cargo test --locked && cargo build --locked
+      - run: |
+          for check in tls lab_result ignite wasm_ready pipeline; do python3 tests/$check.py; done
+          d=$(mktemp -d)
+          cp target/debug/flashpoint examples/square.wat packaging/smoke.sh "$d"
+          cd "$d" && sh smoke.sh

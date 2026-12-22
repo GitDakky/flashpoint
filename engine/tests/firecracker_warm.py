@@ -37,6 +37,25 @@ def verify(rows, jobs, attempts, used, initial):
         used.add(vm)
 
 
+def configure_prefetch(env):
+    raw = os.getenv('FP_FC_PREFETCH_MIB', '0')
+    require(raw.isascii() and raw.isdecimal() and int(raw) <= 256, 'invalid FP_FC_PREFETCH_MIB')
+    env['FP_FC_PREFETCH_MIB'] = raw
+    return min(int(raw) << 20, Path(env['FP_FC_MEMORY']).stat().st_size)
+
+
+def verify_prefetch(outputs, expected):
+    if not expected:
+        require(all('prefetch_bytes' not in out and 'prefetch_us' not in out for out in outputs),
+                'unexpected prefetch')
+        return None
+    elapsed = outputs[0].get('prefetch_us')
+    require(type(elapsed) is int and elapsed >= 0 and all(
+        out.get('prefetch_bytes') == expected and out.get('prefetch_us') == elapsed
+        for out in outputs), 'missing or inconsistent prefetch receipt')
+    return dict(bytes=expected, us=elapsed)
+
+
 def main():
     require(sys.argv[1:] == ['--kvm'], 'explicit --kvm required')
     require(sys.platform == 'linux' and os.geteuid() != 0 and Path('/dev/kvm').is_char_device()
@@ -47,20 +66,23 @@ def main():
     require(1 <= n <= 32 and 1 <= seconds <= 300, 'invalid count or budget')
     env.update(FP_FC_WARM=str(n), FP_SLOTS=str(n), FP_SECONDS=str(seconds),
                FP_PORT='0', FP_TOKEN=secrets.token_hex(32))
+    expected_bytes = configure_prefetch(env)
     root = Path(env['FP_FC_ROOT'])
     require(root.is_absolute() and root.is_dir() and not any(root.iterdir()), 'need empty dedicated workspace')
     exe = os.getenv('FP_TEST_BIN', str(Path(__file__).resolve().parents[1]/'target/release/flashpoint'))
     attempts, used, waves = set(), set(), []
     with tempfile.TemporaryDirectory() as tmp:
+        start = time.monotonic()
         p = subprocess.Popen([exe, 'serve', str(Path(tmp)/'ledger')], env=env,
                              stderr=subprocess.PIPE, start_new_session=True)
         try:
             with selectors.DefaultSelector() as selector:
                 selector.register(p.stderr, selectors.EVENT_READ)
-                require(selector.select(seconds+10), 'startup deadline')
+                require(selector.select(2*seconds+10), 'startup deadline')
                 line = p.stderr.readline().decode().strip()
                 require(line.startswith('listening 127.0.0.1:'), f'startup failed: {line}')
                 port = int(line.rsplit(':', 1)[1])
+                startup_s = time.monotonic()-start
 
             def call(path, payload=None):
                 conn = http.client.HTTPConnection('127.0.0.1', port, timeout=2*seconds+10)
@@ -104,7 +126,9 @@ def main():
                 except subprocess.TimeoutExpired:
                     os.killpg(p.pid, signal.SIGKILL)
                     p.wait()
-    print(json.dumps(dict(warm=n, initial=sorted(initial), waves=waves, drained=True)))
+    prefetch = verify_prefetch([out for wave in waves for out in wave['receipts']], expected_bytes)
+    print(json.dumps(dict(warm=n, initial=sorted(initial), waves=waves, drained=True,
+                          startup_s=startup_s, prefetch=prefetch)))
 
 
 if __name__ == '__main__':
