@@ -47,7 +47,7 @@ why.
   per ephemeral agent) but do not change anything yet.
 
 ## Step 2 — Get the code
-- Clone https://github.com/GitDakky/flashpoint to /opt/flashpoint-src (or pull if
+- Clone https://github.com/Magda-la/flashpoint to /opt/flashpoint-src (or pull if
   it already exists). Use the default branch. If the repo is private and you
   have no credentials, stop and ask me for a read credential — do not work
   around it.

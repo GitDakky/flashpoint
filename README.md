@@ -10,12 +10,14 @@ Flashpoint is an open-source Rust engine that runs independent jobs across a fle
 
 Those are separate measurements on a 12-vCPU VM. Filling the two pools took 541.61 seconds. The WASM test squaring integers did not launch containers or call a model.
 
+A project of [Magdala Labs](https://github.com/Magda-la).
+
 ## Install with AI
 
 Copy this **one instruction** into an assistant with terminal access. It asks where to install before making changes.
 
 ```text
-Install Flashpoint Core from https://github.com/GitDakky/flashpoint using docs/install-core.md. First ask me where to provision it, what workloads and isolation I need, how to access the target securely and what budget and limits apply. Wait for my directions. Inspect that environment read-only, propose a reversible plan and get approval before making changes or incurring costs. Then provision only the approved resources, verify and install dependencies, build the pinned Rust core, test the selected runtimes and prove a result survives lookup. Keep secrets out of chat, never weaken isolation, and stop if the target is unsupported. Report evidence, costs, gaps and rollback steps, then ask me for my first mission.
+Install Flashpoint Core from https://github.com/Magda-la/flashpoint using docs/install-core.md. First ask me where to provision it, what workloads and isolation I need, how to access the target securely and what budget and limits apply. Wait for my directions. Inspect that environment read-only, propose a reversible plan and get approval before making changes or incurring costs. Then provision only the approved resources, verify and install dependencies, build the pinned Rust core, test the selected runtimes and prove a result survives lookup. Keep secrets out of chat, never weaken isolation, and stop if the target is unsupported. Report evidence, costs, gaps and rollback steps, then ask me for my first mission.
 ```
 
 [Environment guide](docs/install-core.md) covers local development, Windows via Linux, private servers, Proxmox, cloud, clusters and disconnected networks. These are deployment routes, not a claim that every platform has been tested.
@@ -25,7 +27,7 @@ Install Flashpoint Core from https://github.com/GitDakky/flashpoint using docs/i
 Start with one WebAssembly job. No Docker, cloud account or API key. On Linux or macOS install Git, stable Rust, a C toolchain and Protocol Buffers compiler first.
 
 ```sh
-git clone https://github.com/GitDakky/flashpoint.git
+git clone https://github.com/Magda-la/flashpoint.git
 cd flashpoint/engine
 cargo build --release --locked
 umask 077
@@ -73,6 +75,6 @@ Real trace from the small 2-vCPU Proxmox guest. The last of three streamed waves
 
 ## Build with us
 
-Core is a **preview**. Do not assume hostile multi-tenant isolation. Use [mutual TLS](engine/TLS.md) on private networks. [Contribute a benchmark](CONTRIBUTING.md), [report a bug](https://github.com/GitDakky/flashpoint/issues) or review [security boundaries](SECURITY.md).
+Core is a **preview**. Do not assume hostile multi-tenant isolation. Use [mutual TLS](engine/TLS.md) on private networks. [Contribute a benchmark](CONTRIBUTING.md), [report a bug](https://github.com/Magda-la/flashpoint/issues) or review [security boundaries](SECURITY.md).
 
 Looking for the original Python spawner? [Legacy documentation](LEGACY.md). Its API and installer are separate from Core.

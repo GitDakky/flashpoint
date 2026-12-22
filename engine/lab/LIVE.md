@@ -1,6 +1,6 @@
 # Flashpoint Core | Proxmox benchmark, 22 December 2026
 
-[Core source](https://github.com/GitDakky/flashpoint/tree/c049421/engine) · [Pool test](residency.py) · [Combined test](live_accept.py) · [Fleet test](hot.py)
+[Core source](https://github.com/Magda-la/flashpoint/tree/c049421/engine) · [Pool test](residency.py) · [Combined test](live_accept.py) · [Fleet test](hot.py)
 
 Two NIC-less Debian 12 x86-64 guests on separate shared Proxmox hosts. A: 12 vCPUs, 32 GiB. B: 2 vCPUs, 4 GiB. Local SQLite, cached Alpine, no external services, models or production data. Linux musl release with `--features docker-api-141` for Docker 20.10; SHA-256 `54f31d9aba0e9e54d23f023ed1d9eb1d9d4edce0b2a3de20d407123553c9bce4`. Stock means sleeping containers available for checkout, **not** active model sessions. Launch, dispatch, completion and teardown are separate clocks.
 
