@@ -6,6 +6,10 @@ Flashpoint is an open-source Rust engine that runs independent jobs across a fle
 
 **[Install with AI](#install-with-ai)** · [Run locally](#run-locally) · [Benchmarks](#benchmarks) · [SDKs and MCP](engine/sdk/README.md) · [MIT](LICENSE)
 
+**[2,000 Docker containers resident](engine/lab/LIVE.md)** · **5.21 ms median warm dispatch** · **10,000 WASM jobs in 5.99 s median**
+
+Those are separate measurements on a 12-vCPU VM. Filling the two pools took 541.61 seconds. The WASM test squaring integers did not launch containers or call a model.
+
 ## Install with AI
 
 Copy this **one instruction** into an assistant with terminal access. It asks where to install before making changes.
@@ -44,9 +48,19 @@ Look for **144**. The second command reads the persisted result after the first 
 
 ## Benchmarks
 
+![10,000 WebAssembly jobs: median time fell from 66.17 to 47.90 seconds with adaptive scheduling and work stealing](docs/assets/throughput.svg)
+
+**27.6% less waiting** in this two-host Proxmox test. Across three adaptive waves, runners reassigned 3,750 pending jobs. Both modes used the same offline relay, not direct network TLS. [Measurements, limitations and reproduction](engine/lab/LIVE.md).
+
 ![Prior Proxmox test: 100 Docker containers in 15.28 seconds, 500 in 101.64 seconds, 1000 in 236.77 seconds](docs/assets/residency.svg)
 
 [Earlier single-VM residency test](engine/lab/RESULTS.md): **1,000 running containers** verified twice by ID. Pool creation took 236.77 seconds. Median dispatch to a prepared container was 5.44 ms. These are different measurements. Neither measures model inference.
+
+### Inside Mission control
+
+![Flashpoint dashboard showing all 10,000 WASM missions completed across two runners](docs/assets/mission-control.png)
+
+Real trace from the small 2-vCPU Proxmox guest. The last of three streamed waves is shown, not the fastest. The dashboard clock starts at planning; external measurements include the client round trip. [Run the monitor](engine/dashboard/README.md).
 
 ## Where it earns its keep
 

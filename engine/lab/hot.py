@@ -125,12 +125,12 @@ def wave(tag, n, hot=False, reject=False, adaptive=False):
         )
         print("refused before POST", flush=True)
         return
-    assert v["ok"] and len(v["shards"]) == 2, str(v)[:300]
+    assert v["ok"] and len(v["shards"]) >= 2, str(v)[:300]
     ids = {m["id"] for m in jobs}
     counts = {}
     for s in v["shards"]:
         r = by_name[s["runner"]]
-        counts[s["runner"]] = len(s["wave"]["results"])
+        counts[s["runner"]] = counts.get(s["runner"], 0) + len(s["wave"]["results"])
         for row in s["wave"]["results"]:
             key = row["id"]
             ids.remove(key)
@@ -149,7 +149,14 @@ def wave(tag, n, hot=False, reject=False, adaptive=False):
             else:
                 assert o == i * i
     assert not ids
-    report = dict(tag=tag, n=n, wall_s=wall, probe_us=v["probe_us"], counts=counts)
+    report = dict(
+        tag=tag,
+        n=n,
+        wall_s=wall,
+        stolen=v["stolen"],
+        probe_us=v["probe_us"],
+        counts=counts,
+    )
     print(report, flush=True)
     with (home / "summary.jsonl").open("a") as f:
         print(json.dumps(report), file=f)
@@ -161,7 +168,7 @@ clients = {}
 runners = []
 seen = set()
 attempts = set()
-signal.alarm(540)
+signal.alarm(850)
 try:
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         futures = [pool.submit(Runner, b) for b in (False, True)]
@@ -181,7 +188,14 @@ try:
             ],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            env=dict(os.environ, FP_ADAPTIVE="1" if hot == "adaptive" else "0"),
+            env=dict(
+                os.environ,
+                FP_TRACE=str(home / "trace.jsonl"),
+                FP_STEAL_CHUNK=os.getenv("LAB_STEAL", "0")
+                if hot == "adaptive"
+                else "0",
+                FP_ADAPTIVE="1" if hot == "adaptive" else "0",
+            ),
             text=True,
         )
     if compare:

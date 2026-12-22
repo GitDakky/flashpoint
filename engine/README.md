@@ -67,9 +67,9 @@ In a client with the same token and the runner's WASM module enabled:
 printf '%s' '[{"id":"a","wasm":2},{"id":"b","wasm":3}]' | target/release/flashpoint fleet 2880
 ```
 
-Use `fleet 2880,2881` to issue both shards concurrently. Loopback only, use separate authenticated tunnels to remote runners. No cross-runner transaction, deduplication or automatic retries. Keep a record of shard ownership. A CLI invocation has its own slot limit; use a persistent runner to enforce shared capacity. Do not share a ledger between servers.
+Use `fleet 2880,2881` to issue both shards concurrently. Port-list syntax is loopback only. Prefer a pinned HTTPS manifest for remote runners. No cross-runner transaction, deduplication or automatic retries. Keep a record of shard ownership. A CLI invocation has its own slot limit; use a persistent runner to enforce shared capacity. Do not share a ledger between servers.
 
-- `POST /v2/waves` with a JSON array; `GET /v2/missions/{id}` for a persistent receipt. Both require `Authorization: Bearer <FP_TOKEN>`. Keep token private and use a dedicated machine. No TLS or tenancy inside the runner.
+- `POST /v2/waves` with a JSON array; `GET /v2/missions/{id}` for a persistent receipt. Both require `Authorization: Bearer <FP_TOKEN>`. Keep token private and use a dedicated machine. See [mutual TLS](TLS.md) for remote runners. No built-in tenant separation.
 - Up to 4 active waves per server. FP_SLOTS 1–256 (default 8) across all adapters. Size against actual memory and CPU. Maximum 4 MiB input, 10,000 missions, IDs 1–100 ASCII alphanumeric, `-` or `_`. No repeated ID, even after restart. Each input selects exactly one mission kind.
 - HTTP submission waits for results. Check `ok`, not just HTTP status. CLI returns nonzero on any failed mission. Results in completion order. `finished_us` relative to wave entry; Docker `start_us` times cold creation through start acknowledgement or warm checkout through exec connection upgrade, not application readiness. After the inline output budget, use lookup by ID. Unknown state or lost connection: query the ledger before deciding on another attempt. Never automatically retry a side effect.
 
